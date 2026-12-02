@@ -76,8 +76,13 @@ input[type=text],select,textarea{font:inherit;color:var(--ink);background:var(--
 label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
 label.c{display:flex;gap:8px;align-items:center;font-size:14px}
 input[type=range]{accent-color:var(--accent)}
-.clear{align-self:flex-start;color:var(--muted);font-weight:600;font-size:13px}
-.clear.armed{border-color:var(--accent);color:var(--accent)}
+.clear{align-self:stretch;display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;margin-top:4px;color:var(--accent);background:var(--panel);border:1.5px solid var(--accent);font-weight:700;font-size:14px}
+.clear:hover{border-color:var(--accent);background:var(--accent);color:var(--accent-ink)}
+.clear.armed{background:var(--accent);color:var(--accent-ink)}
+.drop .files-in{display:flex;flex-direction:column;gap:3px;margin-top:6px;font-size:12px;color:var(--muted)}
+.drop .files-in span.row{display:flex;justify-content:center;align-items:baseline;gap:6px;overflow-wrap:anywhere}
+.drop .files-in .link{font-size:12px;white-space:nowrap}
+.files small .link{margin-right:10px}
 .sub2{font-size:12px;color:var(--muted)}
 .locked{font-size:12px;color:var(--muted);margin:0;padding:10px 12px;border:1px dashed var(--line);border-radius:8px}
 .logo{display:flex;gap:12px;align-items:center}
@@ -116,8 +121,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,.drop:focus-visibl
         <label><input type="radio" name="mode" id="modePair" value="pair"><span>2D + 3D</span></label>
       </div>
       <div class="drops" id="drops">
-        <div class="drop" id="drop2d" tabindex="0" role="button"><span class="step">Step 1</span><strong>Add 2D floor plan</strong><br>Drop or click</div>
-        <div class="drop" id="drop3d" tabindex="0" role="button"><span class="step">Step 2</span><strong>Add 3D floor plan</strong><br>Drop or click</div>
+        <div class="drop" id="drop2d" tabindex="0" role="button"><strong>Add 2D floor plan</strong><br>Drop or click</div>
+        <div class="drop" id="drop3d" tabindex="0" role="button"><strong>Add 3D floor plan</strong><br>Drop or click</div>
       </div>
       <p class="hint" id="hint"></p>
       <input type="file" id="pick2d" accept=".pdf,image/*" multiple hidden>
@@ -128,7 +133,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,.drop:focus-visibl
         <select id="buildingAll"></select>
       </label>
       <ul class="files" id="list"></ul>
-      <button type="button" class="clear" id="clearAll" hidden>Start over (clear all floor plans)</button>
+      <button type="button" class="clear" id="clearAll" hidden>Start over: clear all floor plans</button>
     </section>
 
     <section>
@@ -469,35 +474,68 @@ const HINTS = {
   single: "Each floor plan prints centered on its own portrait page, named after its file. PDF, JPG or PNG.",
 };
 const DROP_TEXT = {
-  drop2d: ["Step 1", "Add 2D floor plan", "2D added"],
-  drop3d: ["Step 2", "Add 3D floor plan", "3D added"],
+  drop2d: ["Add 2D floor plan", "2D added"],
+  drop3d: ["Add 3D floor plan", "3D added"],
 };
 let lastCounts = { drop2d: 0, drop3d: 0 };
+
+// removing files: a plan can lose its 2D (its 3D stays and waits for a new 2D) or its 3D
+function removePlan(f) {
+  files.splice(files.indexOf(f), 1);
+  if (!files.some(x => !x.sample)) { files = [placeholder()]; lastCounts = { drop2d: 0, drop3d: 0 }; }
+  renderList(); schedule();
+}
+function remove2d(f) {
+  if (mode !== "single" && f.slot !== "3d" && f.extra) {
+    f.name = f.extra.name; f.kind = f.extra.kind; f.bytes = f.extra.bytes; f.extra = null; f.slot = "3d";
+    if (!f.edited) f.title = titleFor(f);
+    renderList(); schedule();
+  } else removePlan(f);
+}
+function remove3d(f) {
+  if (f.slot === "3d") return removePlan(f);
+  f.extra = null; if (!f.edited) f.title = titleFor(f);
+  renderList(); schedule();
+}
+function removeLink(text, label, fn) {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "link"; b.textContent = text; b.setAttribute("aria-label", label);
+  b.onclick = e => { e.stopPropagation(); fn(); };
+  b.onkeydown = e => e.stopPropagation();   // Enter/Space here shouldn't open the file picker
+  return b;
+}
+
 function updateDrops() {
   const real = files.filter(f => !f.sample);
   const single = mode === "single";
-  const lists = single ? { drop2d: real.map(f => f.name), drop3d: [] }
-    : { drop2d: real.filter(f => f.slot !== "3d").map(f => f.name),
-        drop3d: real.flatMap(f => f.slot === "3d" ? [f.name] : f.extra ? [f.extra.name] : []) };
+  // each entry: [file name, remove function]
+  const lists = single ? { drop2d: real.map(f => [f.name, () => removePlan(f)]), drop3d: [] }
+    : { drop2d: real.filter(f => f.slot !== "3d").map(f => [f.name, () => remove2d(f)]),
+        drop3d: real.flatMap(f => f.slot === "3d" ? [[f.name, () => remove3d(f)]] : f.extra ? [[f.extra.name, () => remove3d(f)]] : []) };
   $("drop3d").hidden = single;
   $("drops").classList.toggle("one", single);
   $("hint").textContent = HINTS[mode];
   for (const id of ["drop2d", "drop3d"]) {
-    const box = $(id), names = lists[id];
-    const [step, empty, done] = single ? ["Floor plans", "Add floor plan", "Added"] : DROP_TEXT[id];
-    box.classList.toggle("done", names.length > 0);
+    const box = $(id), entries = lists[id];
+    const [empty, done] = single ? ["Add floor plan", "Added"] : DROP_TEXT[id];
+    box.classList.toggle("done", entries.length > 0);
     box.innerHTML = "";
-    const s = document.createElement("span"); s.className = "step"; s.textContent = names.length ? step + "  \u2713" : step;
-    const b = document.createElement("strong"); b.textContent = names.length ? `${done} (${names.length})` : empty;
-    box.append(s, b);
-    if (names.length) {
-      const n = document.createElement("span"); n.className = "names";
-      n.textContent = names.slice(0, 3).join(", ") + (names.length > 3 ? ` +${names.length - 3} more` : "");
-      const more = document.createElement("span"); more.className = "names"; more.textContent = "Click or drop to add more";
-      box.append(n, more);
+    const b = document.createElement("strong"); b.textContent = entries.length ? `\u2713 ${done} (${entries.length})` : empty;
+    box.append(b);
+    if (entries.length) {
+      const wrap = document.createElement("span"); wrap.className = "files-in";
+      entries.slice(0, 4).forEach(([name, fn]) => {
+        const row = document.createElement("span"); row.className = "row";
+        row.append(name, removeLink("Remove", "Remove " + name, fn));
+        wrap.append(row);
+      });
+      if (entries.length > 4) { const m = document.createElement("span"); m.textContent = `+${entries.length - 4} more (remove in the list below)`; wrap.append(m); }
+      const more = document.createElement("span"); more.textContent = "Click or drop to add more";
+      wrap.append(more);
+      box.append(wrap);
     } else box.append(document.createElement("br"), "Drop or click");
-    if (names.length > lastCounts[id]) { box.classList.remove("pop"); void box.offsetWidth; box.classList.add("pop"); }
-    lastCounts[id] = names.length;
+    if (entries.length > lastCounts[id]) { box.classList.remove("pop"); void box.offsetWidth; box.classList.add("pop"); }
+    lastCounts[id] = entries.length;
   }
 }
 function renderList() {
@@ -514,19 +552,16 @@ function renderList() {
     if (f.sample) sm.innerHTML = '<span class="tag">Placeholder</span> add your floor plans to replace it';
     else {
       const only3d = f.slot === "3d";
-      if (mode === "single") sm.append(f.name);
+      if (mode === "single") { sm.append(f.name + "  "); sm.append(removeLink("Remove", "Remove " + f.name, () => removePlan(f))); }
       else {
       sm.append(f.name + (f.extra ? "  +  " + f.extra.name + "  " : "  "));
       if (!f.extra) { const w = document.createElement("span"); w.className = "warn"; w.textContent = only3d ? "No 2D yet  " : "No 3D yet  "; sm.append(w); }
-      const b = document.createElement("button");
-      b.type = "button"; b.className = "link"; b.id = "x3d-" + i;
-      b.textContent = only3d ? "Add 2D image" : f.extra ? "Remove 3D" : "Add 3D image";
-      b.onclick = () => {
-        if (only3d) { pending2d = f; $("pick2dOne").click(); }
-        else if (f.extra) { f.extra = null; if (!f.edited) f.title = titleFor(f); renderList(); schedule(); }
-        else { pending3d = f; $("pick3d").click(); }
-      };
-      sm.append(b);
+      sm.append(document.createElement("br"));
+      const add = (text, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = "link"; b.textContent = text; b.onclick = fn; sm.append(b); };
+      if (only3d) add("Add 2D image", () => { pending2d = f; $("pick2dOne").click(); });
+      else sm.append(removeLink("Remove 2D", "Remove the 2D floor plan", () => remove2d(f)));
+      if (only3d || f.extra) sm.append(removeLink("Remove 3D", "Remove the 3D floor plan", () => remove3d(f)));
+      else add("Add 3D image", () => { pending3d = f; $("pick3d").click(); });
       }
     }
     const un = document.createElement("input");
@@ -755,11 +790,11 @@ $("clearAll").onclick = () => {
   const btn = $("clearAll");
   if (!btn.classList.contains("armed")) {
     btn.classList.add("armed"); btn.textContent = "Click again to clear everything";
-    clearTimer = setTimeout(() => { btn.classList.remove("armed"); btn.textContent = "Start over (clear all floor plans)"; }, 4000);
+    clearTimer = setTimeout(() => { btn.classList.remove("armed"); btn.textContent = "Start over: clear all floor plans"; }, 4000);
     return;
   }
   clearTimeout(clearTimer);
-  btn.classList.remove("armed"); btn.textContent = "Start over (clear all floor plans)";
+  btn.classList.remove("armed"); btn.textContent = "Start over: clear all floor plans";
   files = [placeholder()]; lastCounts = { drop2d: 0, drop3d: 0 };
   renderList(); schedule();
 };
