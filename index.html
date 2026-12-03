@@ -128,8 +128,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,.drop:focus-visibl
         <label><input type="radio" name="mode" id="modePair" value="pair"><span>2D + 3D</span></label>
       </div>
       <div class="drops" id="drops">
-        <div class="drop" id="drop2d" tabindex="0" role="button"><strong>Add 2D floor plan</strong><br>Drop or click</div>
-        <div class="drop" id="drop3d" tabindex="0" role="button"><strong>Add 3D floor plan</strong><br>Drop or click</div>
+        <div class="drop" id="drop2d" tabindex="0" role="button"><strong>Add 2D floor plan</strong><br>Drop or click to upload from your computer</div>
+        <div class="drop" id="drop3d" tabindex="0" role="button"><strong>Add 3D floor plan</strong><br>Drop or click to upload from your computer</div>
       </div>
       <p class="hint" id="hint"></p>
       <input type="file" id="pick2d" accept=".pdf,image/*" multiple hidden>
@@ -542,7 +542,7 @@ function updateDrops() {
       const more = document.createElement("span"); more.textContent = "Click or drop to add more";
       wrap.append(more);
       box.append(wrap);
-    } else box.append(document.createElement("br"), "Drop or click");
+    } else box.append(document.createElement("br"), "Drop or click to upload from your computer");
     if (entries.length > lastCounts[id]) { box.classList.remove("pop"); void box.offsetWidth; box.classList.add("pop"); }
     lastCounts[id] = entries.length;
   }
