@@ -48,7 +48,12 @@ h2{font:500 12px/1 var(--display);letter-spacing:.14em;text-transform:uppercase;
 .drop .names{display:block;font-size:12px;color:var(--muted);overflow-wrap:anywhere;margin-top:4px}
 .drop.pop{animation:pop .5s ease}
 @keyframes pop{0%{transform:scale(1)}40%{transform:scale(1.03)}100%{transform:scale(1)}}
-@media (prefers-reduced-motion:reduce){.drop.pop{animation:none}}
+.drop .up{display:block;width:26px;height:26px;margin:0 auto 6px;color:var(--accent)}
+.drop.invite{border-color:var(--accent);border-style:solid;animation:breathe 2.6s ease-in-out infinite}
+.drop.invite .up{animation:bob 2.6s ease-in-out infinite}
+@keyframes breathe{0%,100%{box-shadow:0 0 0 0 rgba(240,78,35,0)}50%{box-shadow:0 0 0 6px rgba(240,78,35,.18)}}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+@media (prefers-reduced-motion:reduce){.drop.pop,.drop.invite,.drop.invite .up{animation:none}}
 .step{display:block;font:500 11px/1.4 var(--display);letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin-bottom:2px}
 .warn{color:var(--accent);font-weight:600}
 .link{border:0;background:none;padding:0;color:var(--accent);font-weight:600;font-size:12px;cursor:pointer;text-decoration:underline}
@@ -519,7 +524,9 @@ function updateDrops() {
     const box = $(id), entries = lists[id];
     const [empty, done] = single ? ["Add floor plan", "Added"] : DROP_TEXT[id];
     box.classList.toggle("done", entries.length > 0);
+    box.classList.toggle("invite", real.length === 0);
     box.innerHTML = "";
+    if (!entries.length) box.insertAdjacentHTML("beforeend", '<svg class="up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="M6 10l6-6 6 6"/><path d="M4 20h16"/></svg>');
     const b = document.createElement("strong"); b.textContent = entries.length ? `\u2713 ${done} (${entries.length})` : empty;
     box.append(b);
     if (entries.length) {
