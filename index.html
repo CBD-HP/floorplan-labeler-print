@@ -36,11 +36,12 @@ h2{font:500 12px/1 var(--display);letter-spacing:.14em;text-transform:uppercase;
 .hint{font-size:12px;color:var(--muted);margin:0}
 .drops{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .drops.one{grid-template-columns:1fr}
-.mode{display:grid;grid-template-columns:1fr 1fr 1fr;border:1px solid var(--line);border-radius:8px;padding:3px;gap:3px;background:var(--field)}
+.mode{display:grid;grid-template-columns:1.4fr 1fr 1.15fr;border:1px solid var(--line);border-radius:8px;padding:3px;gap:3px;background:var(--field)}
 .mode label{position:relative;cursor:pointer}
 .mode input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
-.mode span{display:block;text-align:center;padding:7px 6px;border-radius:6px;font-weight:600;font-size:14px;color:var(--muted)}
-.mode input:checked+span{background:var(--panel);color:var(--brand);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.mode span{display:block;text-align:center;padding:8px 4px;border-radius:6px;font-weight:600;font-size:13px;color:var(--muted);white-space:nowrap;transition:background .15s,color .15s}
+.mode label:hover input:not(:checked)+span{color:var(--brand);background:rgba(0,0,0,.04)}
+.mode input:checked+span{background:var(--accent);color:var(--accent-ink);box-shadow:0 1px 3px rgba(0,0,0,.18)}
 .mode input:focus-visible+span{outline:2px solid var(--accent);outline-offset:1px}
 .drops .drop{padding:16px 10px}
 .drop.done{border-style:solid;border-color:var(--ok);background:var(--ok-bg);color:var(--ink)}
