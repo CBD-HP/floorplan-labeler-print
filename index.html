@@ -425,24 +425,20 @@ async function buildPdf(PDFLib, items, opts) {
     const gaps = SIDE_GAP * (s.pieces.length - 1);
     if (s.compare) {
       // comparison: two equal columns, each with its building logo + name above its plan
-      const CG = 36, colW = (boxW - CG) / 2, cs = 15, track = 0.14 * cs;
-      let rowH = cs;
-      for (const c of s.cols) { const a = await buildingArt(c.building); if (a) rowH = Math.max(rowH, Math.min(30, Math.sqrt(1500 / (a.width / a.height)))); }
+      const CG = 36, colW = (boxW - CG) / 2, cs = 15;
+      // logo row (shared height so both names line up), then the name, then the orange rule
+      const size = a => { if (!a) return [0, 0]; const r = a.width / a.height; let h = Math.sqrt(2200 / r); if (h > 34) h = 34; return [h * r, h]; };
+      let logoH = 0;
+      for (const c of s.cols) logoH = Math.max(logoH, size(await buildingArt(c.building))[1]);
+      const rowH = logoH + (logoH ? 10 : 0) + cs;
       for (let i = 0; i < s.cols.length; i++) {
         const c = s.cols[i], x0 = boxX + i * (colW + CG), ccx = x0 + colW / 2;
         const art = await buildingArt(c.building);
+        const [aw, ah] = size(art), top0 = boxY + boxH;
+        if (art) page.drawImage(art, { x: ccx - aw / 2, y: top0 - logoH / 2 - ah / 2, width: aw, height: ah });
         const name = winAnsiSafe(font, c.title || "");
-        let nw = 0; for (const ch of name) nw += font.widthOfTextAtSize(ch, cs); nw += track * Math.max(0, [...name].length - 1);
-        let aw = 0, ah = 0;
-        if (art) { const r = art.width / art.height; ah = Math.sqrt(1500 / r); aw = ah * r; if (ah > 30) { ah = 30; aw = ah * r; } }
-        const sep = art && name ? 14 : 0;
-        const nameMax = colW - aw - sep, nwFit = Math.min(nw, nameMax);
-        const rowW = aw + sep + nwFit, rx = ccx - rowW / 2;
-        const rowMid = boxY + boxH - rowH / 2;
-        if (art) page.drawImage(art, { x: rx, y: rowMid - ah / 2, width: aw, height: ah });
-        if (art && name) page.drawLine({ start: { x: rx + aw + sep / 2, y: rowMid - 9 }, end: { x: rx + aw + sep / 2, y: rowMid + 9 }, thickness: 0.75, color: green });
-        if (name) drawTracked(page, name, { font, size: cs, y: rowMid - cs * 0.35, tracking: 0.14, pageW: pw, color: green, maxW: nameMax, cx: rx + aw + sep + nwFit / 2 });
-        if (opts.rule) page.drawRectangle({ x: ccx - 18, y: boxY + boxH - rowH - 12, width: 36, height: 1.6, color: orange });
+        if (name) drawTracked(page, name, { font, size: cs, y: top0 - rowH + cs * 0.15, tracking: 0.14, pageW: pw, color: green, maxW: colW, cx: ccx });
+        if (opts.rule) page.drawRectangle({ x: ccx - 18, y: top0 - rowH - 12, width: 36, height: 1.6, color: orange });
         const ph2 = boxH - rowH - 30, p = c.piece;
         const k = Math.min(colW / p.w, ph2 / p.h), w = p.w * k, h = p.h * k;
         drawPiece(page, p, ccx - w / 2, boxY + (ph2 - h) / 2, w, h);
