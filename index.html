@@ -435,13 +435,16 @@ async function buildPdf(PDFLib, items, opts) {
         const c = s.cols[i], x0 = boxX + i * (colW + CG), ccx = x0 + colW / 2, top0 = boxY + boxH;
         const mid = top0 - headH / 2;
         const art = await buildingArt(c.building), [aw, ah] = size(art);
-        if (art) page.drawImage(art, { x: x0, y: mid - ah / 2, width: aw, height: ah });
+        // logo and unit # blank sit together as one group, centered over the name
+        const unit = winAnsiSafe(font, String(c.unit || "").trim());
+        const vs = 16, vw = unit ? font.widthOfTextAtSize(unit, vs) : 0, lineW = Math.max(96, vw + 20);
+        const label = opts.unitLabel ? winAnsiSafe(font, opts.unitLabel.trim().toUpperCase()) : "";
+        let lw = 0; for (const ch of label) lw += font.widthOfTextAtSize(ch, us) + 0.06 * us;
+        const unitW = opts.unitLabel ? lw + 6 + lineW : 0, GAP = art && unitW ? 28 : 0;
+        const gx = ccx - (aw + GAP + unitW) / 2;
+        if (art) page.drawImage(art, { x: gx, y: mid - ah / 2, width: aw, height: ah });
         if (opts.unitLabel) {
-          const uy = mid - us * 0.35, R = x0 + colW;
-          const unit = winAnsiSafe(font, String(c.unit || "").trim());
-          const vs = 16, vw = unit ? font.widthOfTextAtSize(unit, vs) : 0, lineW = Math.max(96, vw + 20);
-          const label = winAnsiSafe(font, opts.unitLabel.trim().toUpperCase());
-          let lw = 0; for (const ch of label) lw += font.widthOfTextAtSize(ch, us) + 0.06 * us;
+          const uy = mid - us * 0.35, R = gx + aw + GAP + unitW;
           let x = R - lineW - 6 - lw;
           for (const ch of label) { page.drawText(ch, { x, y: uy, size: us, font, color: green }); x += font.widthOfTextAtSize(ch, us) + 0.06 * us; }
           page.drawLine({ start: { x: R - lineW, y: uy - 2 }, end: { x: R, y: uy - 2 }, thickness: 0.75, color: green });
