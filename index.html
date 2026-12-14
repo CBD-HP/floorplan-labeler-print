@@ -325,7 +325,7 @@ async function buildPdf(PDFLib, items, opts) {
   for (const it of items) {
     if (it.compare) {
       const cols = [];
-      for (const o of it.compare) { const [p] = await embedFile(o, true); cols.push({ title: o.title, building: o.building, piece: p }); }
+      for (const o of it.compare) { const [p] = await embedFile(o, true); cols.push({ title: o.title, building: o.building, unit: o.unit, piece: p }); }
       sources.push({ compare: true, title: "", cols, pieces: cols.map(c => c.piece) });
     } else if (it.extra) {
       const [a] = await embedFile(it, true), [b] = await embedFile(it.extra, true);
@@ -425,17 +425,28 @@ async function buildPdf(PDFLib, items, opts) {
     const gaps = SIDE_GAP * (s.pieces.length - 1);
     if (s.compare) {
       // comparison: two equal columns, each with its building logo + name above its plan
-      const CG = 36, colW = (boxW - CG) / 2, cs = 15;
-      // logo row (shared height so both names line up), then the name, then the orange rule
-      const size = a => { if (!a) return [0, 0]; const r = a.width / a.height; let h = Math.sqrt(2200 / r); if (h > 34) h = 34; return [h * r, h]; };
-      let logoH = 0;
-      for (const c of s.cols) logoH = Math.max(logoH, size(await buildingArt(c.building))[1]);
-      const rowH = logoH + (logoH ? 10 : 0) + cs;
+      const CG = 36, colW = (boxW - CG) / 2, cs = 15, us = 9;
+      // header row like the single page (logo left, unit # blank right), then the name, then the orange rule
+      const size = a => { if (!a) return [0, 0]; const r = a.width / a.height; let h = Math.sqrt(1300 / r); if (h > 26) h = 26; return [h * r, h]; };
+      let headH = opts.unitLabel ? 18 : 0;
+      for (const c of s.cols) headH = Math.max(headH, size(await buildingArt(c.building))[1]);
+      const rowH = headH + (headH ? 16 : 0) + cs;
       for (let i = 0; i < s.cols.length; i++) {
-        const c = s.cols[i], x0 = boxX + i * (colW + CG), ccx = x0 + colW / 2;
-        const art = await buildingArt(c.building);
-        const [aw, ah] = size(art), top0 = boxY + boxH;
-        if (art) page.drawImage(art, { x: ccx - aw / 2, y: top0 - logoH / 2 - ah / 2, width: aw, height: ah });
+        const c = s.cols[i], x0 = boxX + i * (colW + CG), ccx = x0 + colW / 2, top0 = boxY + boxH;
+        const mid = top0 - headH / 2;
+        const art = await buildingArt(c.building), [aw, ah] = size(art);
+        if (art) page.drawImage(art, { x: x0, y: mid - ah / 2, width: aw, height: ah });
+        if (opts.unitLabel) {
+          const uy = mid - us * 0.35, R = x0 + colW;
+          const unit = winAnsiSafe(font, String(c.unit || "").trim());
+          const vs = 16, vw = unit ? font.widthOfTextAtSize(unit, vs) : 0, lineW = Math.max(96, vw + 20);
+          const label = winAnsiSafe(font, opts.unitLabel.trim().toUpperCase());
+          let lw = 0; for (const ch of label) lw += font.widthOfTextAtSize(ch, us) + 0.06 * us;
+          let x = R - lineW - 6 - lw;
+          for (const ch of label) { page.drawText(ch, { x, y: uy, size: us, font, color: green }); x += font.widthOfTextAtSize(ch, us) + 0.06 * us; }
+          page.drawLine({ start: { x: R - lineW, y: uy - 2 }, end: { x: R, y: uy - 2 }, thickness: 0.75, color: green });
+          if (unit) page.drawText(unit, { x: R - lineW / 2 - vw / 2, y: uy + 1, size: vs, font, color: green });
+        }
         const name = winAnsiSafe(font, c.title || "");
         if (name) drawTracked(page, name, { font, size: cs, y: top0 - rowH + cs * 0.15, tracking: 0.14, pageW: pw, color: green, maxW: colW, cx: ccx });
         if (opts.rule) page.drawRectangle({ x: ccx - 18, y: top0 - rowH - 12, width: 36, height: 1.6, color: orange });
@@ -608,8 +619,11 @@ function renderCompare() {
     const sel = document.createElement("select"); sel.innerHTML = buildingOptions(); sel.value = o.building || "";
     sel.onchange = () => { o.building = sel.value; schedule(); };
     bl.append(sel);
+    const un = document.createElement("input"); un.type = "text"; un.className = "un"; un.placeholder = "Unit # (optional)";
+    un.value = o.unit || ""; un.setAttribute("aria-label", "Unit number to print for option " + (i + 1));
+    un.oninput = () => { o.unit = un.value; schedule(); };
     const fn = document.createElement("span"); fn.className = "file"; fn.append(o.name + "  ", removeLink("Remove", "Remove option " + (i + 1), () => removeOpt(i)));
-    d.append(h, wrap, bl, fn); box.append(d);
+    d.append(h, wrap, bl, un, fn); box.append(d);
   });
 }
 function renderList() {
@@ -738,7 +752,7 @@ async function addFiles(list, slot) {
     for (const file of list.slice(0, 2)) {
       try {
         const i = order.shift(); if (i === undefined) break;
-        cmp[i] = { name: file.name, ...(await toBytes(file)), building: cmp[i] ? cmp[i].building : $("buildingAll").value, edited: false };
+        cmp[i] = { name: file.name, ...(await toBytes(file)), building: cmp[i] ? cmp[i].building : $("buildingAll").value, unit: cmp[i] ? cmp[i].unit : "", edited: false };
         cmp[i].title = titleFor(cmp[i]);
       } catch (e) { setStatus(`Couldn't read ${file.name}. Use a PDF, JPG or PNG.`); }
     }
@@ -823,7 +837,7 @@ async function rebuild() {
   if (!files.length) { $("frame").removeAttribute("src"); setStatus("Add a floor plan to see the preview."); return; }
   try {
     const compare = mode === "compare";
-    const opt = (i, sample) => cmp[i] ? { title: cmp[i].title, building: cmp[i].building, kind: cmp[i].kind, bytes: cmp[i].bytes }
+    const opt = (i, sample) => cmp[i] ? { title: cmp[i].title, building: cmp[i].building, unit: cmp[i].unit || "", kind: cmp[i].kind, bytes: cmp[i].bytes }
       : { title: "FLOOR PLAN NAME", building: "", kind: "png", bytes: dataToBytes(sample) };
     const items = compare ? [{ compare: [opt(0, SAMPLE_OPT1), opt(1, SAMPLE_OPT2)] }]
       : files.map(f => ({ title: f.title, building: f.building, unit: f.unit || "", kind: f.kind, bytes: f.bytes, extra: mode === "single" ? null : (f.extra || null) }));
