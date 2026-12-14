@@ -65,6 +65,23 @@ h2{font:500 12px/1 var(--display);letter-spacing:.14em;text-transform:uppercase;
 .cmp .opt:last-child{border-bottom:0;padding-bottom:0}
 .cmp .opt h3{margin:0;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
 .cmp .field input{width:100%;box-sizing:border-box}
+.cmp .tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.cmp .tools button{padding:6px 12px;font-size:13px}
+.cmp .tools .tag{font-size:12px;color:var(--ok);font-weight:600}
+.cropbg{position:fixed;inset:0;background:rgba(10,18,17,.72);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px}
+.cropbox{background:var(--panel);border-radius:12px;padding:16px 18px;max-width:94vw;box-shadow:0 10px 40px rgba(0,0,0,.4);display:flex;flex-direction:column;gap:12px}
+.cropbox h3{margin:0;font-size:15px;color:var(--brand)}
+.cropbox p{margin:0;font-size:13px;color:var(--muted)}
+.stage{position:relative;align-self:center;user-select:none;touch-action:none;overflow:hidden;background:#3a4443;padding:14px;border-radius:6px;cursor:crosshair}
+.imgwrap{position:relative}
+.stage img{display:block;max-width:86vw;max-height:66vh;pointer-events:none}
+.sel{position:absolute;border:2px solid var(--accent);box-shadow:0 0 0 9999px rgba(0,0,0,.5);cursor:move}
+.sel i{position:absolute;width:14px;height:14px;background:#fff;border:2px solid var(--accent);border-radius:3px}
+.sel i[data-h=nw]{left:-8px;top:-8px;cursor:nwse-resize}.sel i[data-h=ne]{right:-8px;top:-8px;cursor:nesw-resize}
+.sel i[data-h=sw]{left:-8px;bottom:-8px;cursor:nesw-resize}.sel i[data-h=se]{right:-8px;bottom:-8px;cursor:nwse-resize}
+.sel i[data-h=n]{left:calc(50% - 7px);top:-8px;cursor:ns-resize}.sel i[data-h=s]{left:calc(50% - 7px);bottom:-8px;cursor:ns-resize}
+.sel i[data-h=w]{top:calc(50% - 7px);left:-8px;cursor:ew-resize}.sel i[data-h=e]{top:calc(50% - 7px);right:-8px;cursor:ew-resize}
+.cropbox .row{display:flex;gap:8px;justify-content:flex-end}
 .cmp .opt .file{font-size:12px;color:var(--muted)}
 .files{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none}
 .files li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"name name" "unit ." "note note";gap:6px 8px;align-items:center;padding-bottom:10px;border-bottom:1px solid var(--line)}
@@ -602,6 +619,95 @@ function updateDrops() {
     lastCounts[id] = entries.length;
   }
 }
+// ---- crop (comparison only): drag a box over the floor plan. JPG and PNG only.
+// the original upload as a picture (canvas), for cropping
+async function sourceCanvas(o) {
+  if (o.raster) return o.raster;
+  const c = document.createElement("canvas"), ctx = c.getContext("2d");
+  {
+    const url = URL.createObjectURL(new Blob([o.src.bytes], { type: o.src.kind === "png" ? "image/png" : "image/jpeg" }));
+    try {
+      const img = await new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = bad; im.src = url; });
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0);
+    } finally { URL.revokeObjectURL(url); }
+  }
+  o.raster = c; return c;
+}
+async function openCrop(i) {
+  const o = cmp[i]; if (!o) return;
+  setStatus("Opening crop...");
+  let src;
+  try { src = await sourceCanvas(o); } catch (e) { setStatus(e.message || "Couldn't open this file for cropping."); return; }
+  setStatus("");
+  const bg = document.createElement("div"); bg.className = "cropbg";
+  bg.innerHTML = `<div class="cropbox" role="dialog" aria-modal="true" aria-label="Crop option ${i + 1}">
+    <h3>Crop option ${i + 1}</h3><p>Drag the corners or edges to trim the floor plan. Drag inside the box to move it.</p>
+    <div class="stage"><div class="imgwrap"><img alt=""><div class="sel"><i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i><i data-h="e"></i><i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i></div></div></div>
+    <div class="row"><button type="button" data-a="reset">Reset</button><button type="button" data-a="cancel">Cancel</button><button type="button" class="primary" data-a="apply">Apply crop</button></div></div>`;
+  document.body.append(bg);
+  const stage = bg.querySelector(".stage"), wrapEl = bg.querySelector(".imgwrap"), img = stage.querySelector("img"), sel = stage.querySelector(".sel");
+  img.src = src.toDataURL("image/jpeg", 0.9);
+  await new Promise(r => img.complete ? r() : (img.onload = r));
+  // r = crop as fractions of the picture: x, y, w, h
+  let r = o.rect ? { ...o.rect } : { x: 0, y: 0, w: 1, h: 1 };
+  const W = () => img.clientWidth, H = () => img.clientHeight, MIN = 0.04;
+  const draw = () => Object.assign(sel.style, { left: r.x * W() + "px", top: r.y * H() + "px", width: r.w * W() + "px", height: r.h * H() + "px" });
+  draw();
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  let drag = null;
+  stage.addEventListener("pointerdown", e => {
+    const b = wrapEl.getBoundingClientRect(), px = (e.clientX - b.left) / W(), py = (e.clientY - b.top) / H();
+    const h = e.target.dataset && e.target.dataset.h;
+    drag = { h: h || (e.target === sel ? "move" : "new"), px, py, r0: { ...r } };
+    if (drag.h === "new") { drag.px = clamp(px, 0, 1); drag.py = clamp(py, 0, 1); r = { x: drag.px, y: drag.py, w: 0, h: 0 }; }
+    stage.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  stage.addEventListener("pointermove", e => {
+    if (!drag) return;
+    const b = wrapEl.getBoundingClientRect();
+    const px = clamp((e.clientX - b.left) / W(), 0, 1), py = clamp((e.clientY - b.top) / H(), 0, 1);
+    const { r0, h } = drag;
+    if (h === "move") {
+      r.x = clamp(r0.x + px - drag.px, 0, 1 - r0.w); r.y = clamp(r0.y + py - drag.py, 0, 1 - r0.h);
+    } else if (h === "new") {
+      r = { x: Math.min(px, drag.px), y: Math.min(py, drag.py), w: Math.abs(px - drag.px), h: Math.abs(py - drag.py) };
+    } else {
+      let x1 = r0.x, y1 = r0.y, x2 = r0.x + r0.w, y2 = r0.y + r0.h;
+      if (h.includes("w")) x1 = Math.min(px, x2 - MIN);
+      if (h.includes("e")) x2 = Math.max(px, x1 + MIN);
+      if (h.includes("n")) y1 = Math.min(py, y2 - MIN);
+      if (h.includes("s")) y2 = Math.max(py, y1 + MIN);
+      r = { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+    }
+    draw();
+  });
+  const end = () => { if (drag && (r.w < MIN || r.h < MIN)) r = drag.r0; drag = null; draw(); };
+  stage.addEventListener("pointerup", end); stage.addEventListener("pointercancel", end);
+  const onResize = () => draw(); window.addEventListener("resize", onResize);
+  const close = () => { window.removeEventListener("resize", onResize); document.removeEventListener("keydown", onKey); bg.remove(); };
+  const onKey = e => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", onKey);
+  bg.addEventListener("click", e => {
+    const a = e.target.dataset && e.target.dataset.a;
+    if (a === "cancel") close();
+    else if (a === "reset") { r = { x: 0, y: 0, w: 1, h: 1 }; draw(); }
+    else if (a === "apply") {
+      const full = r.x < 0.002 && r.y < 0.002 && r.w > 0.996 && r.h > 0.996;
+      if (full) { o.kind = o.src.kind; o.bytes = o.src.bytes; o.cropped = false; o.rect = null; }
+      else {
+        const sx = Math.round(r.x * src.width), sy = Math.round(r.y * src.height);
+        const sw = Math.max(1, Math.round(r.w * src.width)), sh = Math.max(1, Math.round(r.h * src.height));
+        const c = document.createElement("canvas"); c.width = sw; c.height = sh;
+        const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, sw, sh);
+        ctx.drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh);
+        o.kind = "jpg"; o.bytes = dataToBytes(c.toDataURL("image/jpeg", 0.92)); o.cropped = true; o.rect = { ...r };
+      }
+      close(); renderList(); schedule();
+    }
+  });
+  bg.querySelector('[data-a="apply"]').focus();
+}
 function removeOpt(i) { cmp[i] = null; renderList(); schedule(); }
 function renderCompare() {
   const box = $("cmpFields"); box.innerHTML = "";
@@ -627,7 +733,18 @@ function renderCompare() {
     un.value = o.unit || ""; un.setAttribute("aria-label", "Unit number to print for option " + (i + 1));
     un.oninput = () => { o.unit = un.value; schedule(); };
     const fn = document.createElement("span"); fn.className = "file"; fn.append(o.name + "  ", removeLink("Remove", "Remove option " + (i + 1), () => removeOpt(i)));
-    d.append(h, wrap, bl, un, fn); box.append(d);
+    const tools = document.createElement("div"); tools.className = "tools";
+    if (o.src.kind === "pdf") { const t = document.createElement("span"); t.className = "file"; t.textContent = "Crop works with JPG or PNG files."; tools.append(t); }
+    else {
+      const cb = document.createElement("button"); cb.type = "button"; cb.textContent = o.cropped ? "Adjust crop" : "Crop";
+      cb.onclick = () => openCrop(i);
+      tools.append(cb);
+    }
+    if (o.cropped) {
+      const t = document.createElement("span"); t.className = "tag"; t.textContent = "\u2713 Cropped";
+      tools.append(t, removeLink("Undo crop", "Undo crop for option " + (i + 1), () => { o.kind = o.src.kind; o.bytes = o.src.bytes; o.cropped = false; o.rect = null; renderList(); schedule(); }));
+    }
+    d.append(h, wrap, bl, un, tools, fn); box.append(d);
   });
 }
 function renderList() {
@@ -756,7 +873,8 @@ async function addFiles(list, slot) {
     for (const file of list.slice(0, 2)) {
       try {
         const i = order.shift(); if (i === undefined) break;
-        cmp[i] = { name: file.name, ...(await toBytes(file)), building: cmp[i] ? cmp[i].building : $("buildingAll").value, unit: cmp[i] ? cmp[i].unit : "", edited: false };
+        const got = await toBytes(file);
+        cmp[i] = { name: file.name, ...got, src: { kind: got.kind, bytes: got.bytes }, cropped: false, building: cmp[i] ? cmp[i].building : $("buildingAll").value, unit: cmp[i] ? cmp[i].unit : "", edited: false };
         cmp[i].title = titleFor(cmp[i]);
       } catch (e) { setStatus(`Couldn't read ${file.name}. Use a PDF, JPG or PNG.`); }
     }
@@ -804,14 +922,14 @@ function placeFiles(added, slot) {
 function setMode(m) {
   if (m === mode) return;
   const real = files.filter(f => !f.sample);
-  const fromCmp = cmp.filter(Boolean).map(o => ({ name: o.name, kind: o.kind, bytes: o.bytes, building: o.building, unit: "", was3d: false }));
+  const fromCmp = cmp.filter(Boolean).map(o => ({ name: o.name, kind: o.src.kind, bytes: o.src.bytes, building: o.building, unit: "", was3d: false }));
   const entries = mode === "compare" ? fromCmp : real.flatMap(f => [
     { name: f.name, kind: f.kind, bytes: f.bytes, building: f.building, unit: f.unit, was3d: f.slot === "3d" },
     ...(f.extra ? [{ name: f.extra.name, kind: f.extra.kind, bytes: f.extra.bytes, building: f.building, was3d: true }] : []),
   ]);
   mode = m; files = []; cmp = [null, null];
   if (m === "compare") {
-    entries.slice(0, 2).forEach((e, i) => { cmp[i] = { name: e.name, kind: e.kind, bytes: e.bytes, building: e.building || "", edited: false }; cmp[i].title = titleFor(cmp[i]); });
+    entries.slice(0, 2).forEach((e, i) => { cmp[i] = { name: e.name, kind: e.kind, bytes: e.bytes, src: { kind: e.kind, bytes: e.bytes }, cropped: false, building: e.building || "", edited: false }; cmp[i].title = titleFor(cmp[i]); });
     files = [placeholder()]; renderList(); schedule(); return;
   }
   if (!entries.length) { files = [placeholder()]; renderList(); schedule(); return; }
