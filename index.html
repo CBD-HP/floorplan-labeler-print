@@ -61,6 +61,10 @@ h2{font:500 12px/1 var(--display);letter-spacing:.14em;text-transform:uppercase;
 .link:hover{border:0}
 .drop.over{border-color:var(--accent);color:var(--ink)}
 .cmp{display:flex;flex-direction:column;gap:12px}
+.cmp[hidden]{display:none}
+.files .tools{grid-column:1/-1;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.files .tools button:not(.link){padding:5px 10px;font-size:12px}
+.files .tools .tag{font-size:12px;color:var(--ok);font-weight:600}
 .cmp .opt{display:flex;flex-direction:column;gap:6px;padding-bottom:12px;border-bottom:1px solid var(--line)}
 .cmp .opt:last-child{border-bottom:0;padding-bottom:0}
 .cmp .opt h3{margin:0;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
@@ -565,7 +569,7 @@ function removePlan(f) {
 }
 function remove2d(f) {
   if (mode !== "single" && f.slot !== "3d" && f.extra) {
-    f.name = f.extra.name; f.kind = f.extra.kind; f.bytes = f.extra.bytes; f.extra = null; f.slot = "3d";
+    f.name = f.extra.name; f.kind = f.extra.kind; f.bytes = f.extra.bytes; f.src = f.extra.src; f.cropped = f.extra.cropped; f.rect = f.extra.rect; f.raster = f.extra.raster; f.extra = null; f.slot = "3d";
     if (!f.edited) f.title = titleFor(f);
     renderList(); schedule();
   } else removePlan(f);
@@ -634,15 +638,16 @@ async function sourceCanvas(o) {
   }
   o.raster = c; return c;
 }
-async function openCrop(i) {
-  const o = cmp[i]; if (!o) return;
+async function openCrop(o, what) {
+  if (!o) return;
+  if (!o.src) o.src = { kind: o.kind, bytes: o.bytes };
   setStatus("Opening crop...");
   let src;
   try { src = await sourceCanvas(o); } catch (e) { setStatus(e.message || "Couldn't open this file for cropping."); return; }
   setStatus("");
   const bg = document.createElement("div"); bg.className = "cropbg";
-  bg.innerHTML = `<div class="cropbox" role="dialog" aria-modal="true" aria-label="Crop option ${i + 1}">
-    <h3>Crop option ${i + 1}</h3><p>Drag the corners or edges to trim the floor plan. Drag inside the box to move it.</p>
+  bg.innerHTML = `<div class="cropbox" role="dialog" aria-modal="true" aria-label="Crop ${what}">
+    <h3>Crop ${what}</h3><p>Drag the corners or edges to trim the floor plan. Drag inside the box to move it.</p>
     <div class="stage"><div class="imgwrap"><img alt=""><div class="sel"><i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i><i data-h="e"></i><i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i></div></div></div>
     <div class="row"><button type="button" data-a="reset">Reset</button><button type="button" data-a="cancel">Cancel</button><button type="button" class="primary" data-a="apply">Apply crop</button></div></div>`;
   document.body.append(bg);
@@ -708,6 +713,24 @@ async function openCrop(i) {
   });
   bg.querySelector('[data-a="apply"]').focus();
 }
+// crop buttons for one or more pictures: [[object, what, button label], ...]
+function undoCrop(o) { o.kind = o.src.kind; o.bytes = o.src.bytes; o.cropped = false; o.rect = null; renderList(); schedule(); }
+function cropTools(list) {
+  const tools = document.createElement("div"); tools.className = "tools";
+  for (const [o, what, label] of list) {
+    const kind = o.src ? o.src.kind : o.kind;
+    if (kind === "pdf") continue;
+    const cb = document.createElement("button"); cb.type = "button"; cb.textContent = o.cropped ? label.replace("Crop", "Adjust crop") : label;
+    cb.onclick = () => openCrop(o, what);
+    tools.append(cb);
+    if (o.cropped) {
+      const t = document.createElement("span"); t.className = "tag"; t.textContent = "\u2713 Cropped";
+      tools.append(t, removeLink("Undo", "Undo crop for " + what, () => undoCrop(o)));
+    }
+  }
+  if (!tools.childNodes.length && list.length) { const t = document.createElement("span"); t.className = "file"; t.style.fontSize = "12px"; t.style.color = "var(--muted)"; t.textContent = "Crop works with JPG or PNG files."; tools.append(t); }
+  return tools;
+}
 function removeOpt(i) { cmp[i] = null; renderList(); schedule(); }
 function renderCompare() {
   const box = $("cmpFields"); box.innerHTML = "";
@@ -733,17 +756,7 @@ function renderCompare() {
     un.value = o.unit || ""; un.setAttribute("aria-label", "Unit number to print for option " + (i + 1));
     un.oninput = () => { o.unit = un.value; schedule(); };
     const fn = document.createElement("span"); fn.className = "file"; fn.append(o.name + "  ", removeLink("Remove", "Remove option " + (i + 1), () => removeOpt(i)));
-    const tools = document.createElement("div"); tools.className = "tools";
-    if (o.src.kind === "pdf") { const t = document.createElement("span"); t.className = "file"; t.textContent = "Crop works with JPG or PNG files."; tools.append(t); }
-    else {
-      const cb = document.createElement("button"); cb.type = "button"; cb.textContent = o.cropped ? "Adjust crop" : "Crop";
-      cb.onclick = () => openCrop(i);
-      tools.append(cb);
-    }
-    if (o.cropped) {
-      const t = document.createElement("span"); t.className = "tag"; t.textContent = "\u2713 Cropped";
-      tools.append(t, removeLink("Undo crop", "Undo crop for option " + (i + 1), () => { o.kind = o.src.kind; o.bytes = o.src.bytes; o.cropped = false; o.rect = null; renderList(); schedule(); }));
-    }
+    const tools = cropTools([[o, "option " + (i + 1), "Crop"]]);
     d.append(h, wrap, bl, un, tools, fn); box.append(d);
   });
 }
@@ -800,7 +813,10 @@ function renderList() {
     const head = document.createElement("span"); head.className = "caprow"; head.append(cap, reset);
     inp.addEventListener("input", () => { cap.textContent = "Printed name (edited)"; reset.hidden = false; });
     wrap.append(head, field);
-    li.append(wrap, un, sm); ul.append(li);
+    const crops = mode === "single" ? [[f, f.title || "floor plan", "Crop"]]
+      : f.slot === "3d" ? [[f, "3D floor plan", "Crop 3D"]]
+      : [[f, "2D floor plan", "Crop 2D"], ...(f.extra ? [[f.extra, "3D floor plan", "Crop 3D"]] : [])];
+    li.append(wrap, un, cropTools(crops), sm); ul.append(li);
   });
 }
 
@@ -854,11 +870,11 @@ $("pick3d").onchange = async e => {
 // slot: "2d" or "3d" for the matching drop box; omitted = decide by the file name
 // each plan has f.slot: "2d" (a 2D, maybe with f.extra = its 3D) or "3d" (a 3D still waiting for its 2D)
 const byTitle = (a, b) => titleFor(a).localeCompare(titleFor(b), undefined, { numeric: true });
-const attach3d = (host, d) => { host.extra = { name: d.name, kind: d.kind, bytes: d.bytes }; if (!host.edited) host.title = titleFor(host); };
+const attach3d = (host, d) => { host.extra = { name: d.name, kind: d.kind, bytes: d.bytes, src: d.src, cropped: d.cropped, rect: d.rect, raster: d.raster }; if (!host.edited) host.title = titleFor(host); };
 // a 2D arrives for a plan that so far only has its 3D: the 2D becomes the plan, the 3D moves beside it
 function absorb(lone, two) {
   two.slot = "2d";
-  two.extra = { name: lone.name, kind: lone.kind, bytes: lone.bytes };
+  two.extra = { name: lone.name, kind: lone.kind, bytes: lone.bytes, src: lone.src, cropped: lone.cropped, rect: lone.rect, raster: lone.raster };
   two.building = lone.building || two.building;
   two.unit = lone.unit || "";
   two.edited = false;
@@ -922,14 +938,14 @@ function placeFiles(added, slot) {
 function setMode(m) {
   if (m === mode) return;
   const real = files.filter(f => !f.sample);
-  const fromCmp = cmp.filter(Boolean).map(o => ({ name: o.name, kind: o.src.kind, bytes: o.src.bytes, building: o.building, unit: "", was3d: false }));
+  const fromCmp = cmp.filter(Boolean).map(o => ({ name: o.name, kind: o.kind, bytes: o.bytes, src: o.src, cropped: o.cropped, rect: o.rect, raster: o.raster, building: o.building, unit: "", was3d: false }));
   const entries = mode === "compare" ? fromCmp : real.flatMap(f => [
-    { name: f.name, kind: f.kind, bytes: f.bytes, building: f.building, unit: f.unit, was3d: f.slot === "3d" },
-    ...(f.extra ? [{ name: f.extra.name, kind: f.extra.kind, bytes: f.extra.bytes, building: f.building, was3d: true }] : []),
+    { name: f.name, kind: f.kind, bytes: f.bytes, src: f.src, cropped: f.cropped, rect: f.rect, raster: f.raster, building: f.building, unit: f.unit, was3d: f.slot === "3d" },
+    ...(f.extra ? [{ name: f.extra.name, kind: f.extra.kind, bytes: f.extra.bytes, src: f.extra.src, cropped: f.extra.cropped, rect: f.extra.rect, raster: f.extra.raster, building: f.building, was3d: true }] : []),
   ]);
   mode = m; files = []; cmp = [null, null];
   if (m === "compare") {
-    entries.slice(0, 2).forEach((e, i) => { cmp[i] = { name: e.name, kind: e.kind, bytes: e.bytes, src: { kind: e.kind, bytes: e.bytes }, cropped: false, building: e.building || "", edited: false }; cmp[i].title = titleFor(cmp[i]); });
+    entries.slice(0, 2).forEach((e, i) => { cmp[i] = { name: e.name, kind: e.kind, bytes: e.bytes, src: e.src || { kind: e.kind, bytes: e.bytes }, cropped: !!e.cropped, rect: e.rect, raster: e.raster, building: e.building || "", edited: false }; cmp[i].title = titleFor(cmp[i]); });
     files = [placeholder()]; renderList(); schedule(); return;
   }
   if (!entries.length) { files = [placeholder()]; renderList(); schedule(); return; }
