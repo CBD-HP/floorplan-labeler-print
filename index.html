@@ -88,7 +88,7 @@ h2{font:500 12px/1 var(--display);letter-spacing:.14em;text-transform:uppercase;
 .cropbox .row{display:flex;gap:8px;justify-content:flex-end}
 .cmp .opt .file{font-size:12px;color:var(--muted)}
 .files{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none}
-.files li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"name name" "unit ." "note note";gap:6px 8px;align-items:center;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.files li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"name name" "unit ." "rent rent" "note note";gap:6px 8px;align-items:center;padding-bottom:10px;border-bottom:1px solid var(--line)}
 .files li:last-child{border-bottom:0;padding-bottom:0}
 .files .nm{grid-area:name}
 .nmwrap{display:flex;flex-direction:column;gap:4px;min-width:0}
@@ -99,7 +99,7 @@ h2{font:500 12px/1 var(--display);letter-spacing:.14em;text-transform:uppercase;
 .nmwrap input{padding-right:30px}
 .nmwrap .pen{position:absolute;right:10px;top:50%;transform:translateY(-50%);color:var(--accent);pointer-events:none;display:flex}
 .nmwrap input:hover{border-color:var(--brand)}
-.nmwrap input:hover+.pen,.nmwrap input:focus+.pen{color:var(--accent)}.files .ux{grid-area:x}.files .un{grid-area:unit}.files .bd{grid-area:bld}.files small{grid-area:note}
+.nmwrap input:hover+.pen,.nmwrap input:focus+.pen{color:var(--accent)}.files .ux{grid-area:x}.files .un{grid-area:unit}.files .rent{grid-area:rent}.files .bd{grid-area:bld}.files small{grid-area:note}
 .files input{width:100%;min-width:0}
 .files select{width:100%}
 .files small{grid-column:1/-1;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
@@ -351,13 +351,15 @@ async function buildPdf(PDFLib, items, opts) {
       sources.push({ compare: true, title: "", cols, pieces: cols.map(c => c.piece) });
     } else if (it.extra) {
       const [a] = await embedFile(it, true), [b] = await embedFile(it.extra, true);
-      sources.push({ title: it.title, building: it.building, unit: it.unit, pieces: [a, b] });
+      sources.push({ title: it.title, building: it.building, unit: it.unit, price: it.price, pieces: [a, b] });
     } else {
-      for (const p of await embedFile(it, false)) sources.push({ title: it.title, building: it.building, unit: it.unit, pieces: [p] });
+      for (const p of await embedFile(it, false)) sources.push({ title: it.title, building: it.building, unit: it.unit, price: it.price, pieces: [p] });
     }
   }
 
+  let pieceExt = null;   // left/right edges of the floor plans drawn on the current page
   const drawPiece = (page, s, x, y, w, h) => {
+    if (pieceExt) { pieceExt[0] = Math.min(pieceExt[0], x); pieceExt[1] = Math.max(pieceExt[1], x + w); }
     if (s.image) { page.drawImage(s.art, { x, y, width: w, height: h }); return; }
     // apply the source page's /Rotate so plans come out the right way up
     const ew = s.rot % 180 ? h : w, eh = s.rot % 180 ? w : h;
@@ -441,6 +443,14 @@ async function buildPdf(PDFLib, items, opts) {
     }
     let bottom = M + bandH;
 
+    // pricing strip above the band: monthly rent, lease term, move-in special (typed, or blank lines to write in)
+    let strip = null; pieceExt = [Infinity, -Infinity];
+    if (opts.pricing && !s.compare) {
+      const PH = 34, py = bottom + 16;
+      strip = { py, PH, notes: (s.price || {}).notes };
+      bottom = py + PH;
+    }
+
     // floor plan, scaled to fit the space between
     const gap = 22;
     const boxX = M, boxY = bottom + gap, boxW = pw - 2 * M, boxH = (top - gap) - boxY;
@@ -500,6 +510,18 @@ async function buildPdf(PDFLib, items, opts) {
         x += w + SIDE_GAP;
       }
     }
+    if (strip) {
+      // full-width line under the floor plan
+      const l = M, r = pw - M;
+      const { py, PH } = strip, w = r - l, B = FEE_FONTS.bold;
+      let lx = l; for (const ch of "MONTHLY RENT / LEASE TERM") { page.drawText(ch, { x: lx, y: py + PH - 8, size: 7, font: B, color: orange }); lx += B.widthOfTextAtSize(ch, 7) + 0.7; }
+      page.drawLine({ start: { x: l, y: py }, end: { x: r, y: py }, thickness: 0.75, color: green });
+      const v = winAnsiSafe(font, String(strip.notes || "").trim());
+      if (v) {
+        let vs = 14; while (vs > 7 && B.widthOfTextAtSize(v, vs) > w - 4) vs -= 0.5;
+        page.drawText(v, { x: l + 2, y: py + 5, size: vs, font: B, color: green });
+      }
+    }
   }
   return doc.save();
 }
@@ -535,7 +557,7 @@ const FEES = {
   monthly: [
     { label: "Water / Sewer / Garbage", tiers: [["Studio", "$91"], ["1 Bed", "$101"], ["2 Bed", "$111"]] },
     { label: "Pet rent", value: "$30", note: "per pet" },
-    { label: "Parking", value: "$50 - $100" },
+    { label: "Parking", value: "$50" },
     { label: "Storage", value: "$50 - $180" },
   ],
 };
@@ -794,6 +816,10 @@ function renderList() {
     un.type = "text"; un.id = "unit-" + i; un.className = "un"; un.placeholder = "Unit # (optional)";
     un.value = f.unit || ""; un.setAttribute("aria-label", "Unit number to print");
     un.oninput = () => { f.unit = un.value; schedule(); };
+    const rent = document.createElement("input");
+    rent.type = "text"; rent.className = "rent"; rent.placeholder = "Monthly rent / lease term / move-in special";
+    rent.value = f.rent || ""; rent.setAttribute("aria-label", "Monthly rent, lease term and move-in special to print (optional)");
+    rent.oninput = () => { f.rent = rent.value; schedule(); };
     // name field reads as editable: caption, pencil icon, and an edited badge
     const wrap = document.createElement("label");
     wrap.className = "nmwrap nm"; wrap.htmlFor = inp.id;
@@ -816,7 +842,7 @@ function renderList() {
     const crops = mode === "single" ? [[f, f.title || "floor plan", "Crop"]]
       : f.slot === "3d" ? [[f, "3D floor plan", "Crop 3D"]]
       : [[f, "2D floor plan", "Crop 2D"], ...(f.extra ? [[f.extra, "3D floor plan", "Crop 3D"]] : [])];
-    li.append(wrap, un, cropTools(crops), sm); ul.append(li);
+    li.append(wrap, un, rent, cropTools(crops), sm); ul.append(li);
   });
 }
 
@@ -876,7 +902,7 @@ function absorb(lone, two) {
   two.slot = "2d";
   two.extra = { name: lone.name, kind: lone.kind, bytes: lone.bytes, src: lone.src, cropped: lone.cropped, rect: lone.rect, raster: lone.raster };
   two.building = lone.building || two.building;
-  two.unit = lone.unit || "";
+  two.unit = lone.unit || ""; two.rent = two.rent || lone.rent || "";
   two.edited = false;
   two.title = titleFor(two);
   files[files.indexOf(lone)] = two;
@@ -940,7 +966,7 @@ function setMode(m) {
   const real = files.filter(f => !f.sample);
   const fromCmp = cmp.filter(Boolean).map(o => ({ name: o.name, kind: o.kind, bytes: o.bytes, src: o.src, cropped: o.cropped, rect: o.rect, raster: o.raster, building: o.building, unit: "", was3d: false }));
   const entries = mode === "compare" ? fromCmp : real.flatMap(f => [
-    { name: f.name, kind: f.kind, bytes: f.bytes, src: f.src, cropped: f.cropped, rect: f.rect, raster: f.raster, building: f.building, unit: f.unit, was3d: f.slot === "3d" },
+    { name: f.name, kind: f.kind, bytes: f.bytes, src: f.src, cropped: f.cropped, rect: f.rect, raster: f.raster, building: f.building, unit: f.unit, rent: f.rent, was3d: f.slot === "3d" },
     ...(f.extra ? [{ name: f.extra.name, kind: f.extra.kind, bytes: f.extra.bytes, src: f.extra.src, cropped: f.extra.cropped, rect: f.extra.rect, raster: f.extra.raster, building: f.building, was3d: true }] : []),
   ]);
   mode = m; files = []; cmp = [null, null];
@@ -978,11 +1004,11 @@ async function rebuild() {
     const opt = (i, sample) => cmp[i] ? { title: cmp[i].title, building: cmp[i].building, unit: cmp[i].unit || "", kind: cmp[i].kind, bytes: cmp[i].bytes }
       : { title: "FLOOR PLAN NAME", building: "", kind: "png", bytes: dataToBytes(sample) };
     const items = compare ? [{ compare: [opt(0, SAMPLE_OPT1), opt(1, SAMPLE_OPT2)] }]
-      : files.map(f => ({ title: f.title, building: f.building, unit: f.unit || "", kind: f.kind, bytes: f.bytes, extra: mode === "single" ? null : (f.extra || null) }));
+      : files.map(f => ({ title: f.title, building: f.building, unit: f.unit || "", price: { notes: f.rent || "" }, kind: f.kind, bytes: f.bytes, extra: mode === "single" ? null : (f.extra || null) }));
     const bytes = await buildPdf(PDFLib, items, {
       pageSize: "letter", orientation: "portrait",   // single plans print portrait; 2D + 3D pairs always print landscape
       titleSize: STYLE.titleSize, logoHeight: STYLE.logoHeight,
-      upper: STYLE.upper, rule: STYLE.rule, logo: logo.on ? logo : null, footer: FOOTER, unitLabel: $("unitLabel").value, buildings: BUILDING_BYTES, fees: $("showFees").checked ? FEES : null });
+      upper: STYLE.upper, rule: STYLE.rule, logo: logo.on ? logo : null, footer: FOOTER, unitLabel: $("unitLabel").value, buildings: BUILDING_BYTES, fees: $("showFees").checked ? FEES : null, pricing: true });
     if (pdfUrl) URL.revokeObjectURL(pdfUrl);
     pdfUrl = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
     $("frame").src = pdfUrl + "#toolbar=0&navpanes=0&view=Fit";
