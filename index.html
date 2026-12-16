@@ -113,8 +113,9 @@ input[type=range]{accent-color:var(--accent)}
 .clear:hover{border-color:var(--accent);background:var(--accent);color:var(--accent-ink)}
 .clear.armed{background:var(--accent);color:var(--accent-ink)}
 .drop .files-in{display:flex;flex-direction:column;gap:3px;margin-top:6px;font-size:12px;color:var(--muted)}
-.drop .files-in span.row{display:flex;justify-content:center;align-items:baseline;gap:6px;overflow-wrap:anywhere}
+.drop .files-in span.row{display:flex;flex-direction:column;align-items:center;gap:1px;overflow-wrap:anywhere;margin-bottom:4px}
 .drop .files-in .link{font-size:12px;white-space:nowrap}
+.drop .files-in .acts{display:inline-flex;gap:12px}
 .files small .link{margin-right:10px}
 .sub2{font-size:12px;color:var(--muted)}
 .locked{font-size:12px;color:var(--muted);margin:0;padding:10px 12px;border:1px dashed var(--line);border-radius:8px}
@@ -616,11 +617,11 @@ function removeLink(text, label, fn) {
 function updateDrops() {
   const real = files.filter(f => !f.sample);
   const single = mode === "single", compare = mode === "compare";
-  // each entry: [file name, remove function]
-  const lists = compare ? { drop2d: cmp[0] ? [[cmp[0].name, () => removeOpt(0)]] : [], drop3d: cmp[1] ? [[cmp[1].name, () => removeOpt(1)]] : [] }
-    : single ? { drop2d: real.map(f => [f.name, () => removePlan(f)]), drop3d: [] }
-    : { drop2d: real.filter(f => f.slot !== "3d").map(f => [f.name, () => remove2d(f)]),
-        drop3d: real.flatMap(f => f.slot === "3d" ? [[f.name, () => remove3d(f)]] : f.extra ? [[f.extra.name, () => remove3d(f)]] : []) };
+  // each entry: [file name, remove function, picture to crop, what it is]
+  const lists = compare ? { drop2d: cmp[0] ? [[cmp[0].name, () => removeOpt(0), cmp[0], "option 1"]] : [], drop3d: cmp[1] ? [[cmp[1].name, () => removeOpt(1), cmp[1], "option 2"]] : [] }
+    : single ? { drop2d: real.map(f => [f.name, () => removePlan(f), f, "floor plan"]), drop3d: [] }
+    : { drop2d: real.filter(f => f.slot !== "3d").map(f => [f.name, () => remove2d(f), f, "2D floor plan"]),
+        drop3d: real.flatMap(f => f.slot === "3d" ? [[f.name, () => remove3d(f), f, "3D floor plan"]] : f.extra ? [[f.extra.name, () => remove3d(f), f.extra, "3D floor plan"]] : []) };
   $("drop3d").hidden = single;
   $("drops").classList.toggle("one", single);
   $("hint").textContent = HINTS[mode];
@@ -635,9 +636,13 @@ function updateDrops() {
     box.append(b);
     if (entries.length) {
       const wrap = document.createElement("span"); wrap.className = "files-in";
-      entries.slice(0, 4).forEach(([name, fn]) => {
+      entries.slice(0, 4).forEach(([name, fn, pic, what]) => {
         const row = document.createElement("span"); row.className = "row";
-        row.append(name, removeLink("Remove", "Remove " + name, fn));
+        const canCrop = pic && (pic.src ? pic.src.kind : pic.kind) !== "pdf";
+        const acts = document.createElement("span"); acts.className = "acts";
+        if (canCrop) acts.append(removeLink(pic.cropped ? "Edit crop" : "Crop", "Crop " + name, () => openCrop(pic, what)));
+        acts.append(removeLink("Remove", "Remove " + name, fn));
+        row.append(name, acts);
         wrap.append(row);
       });
       if (entries.length > 4) { const m = document.createElement("span"); m.textContent = `+${entries.length - 4} more (remove in the list below)`; wrap.append(m); }
